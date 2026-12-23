@@ -15,6 +15,7 @@
 #include <tf2_ros/transform_broadcaster.hpp>
 
 // apriltag
+#include "LocalSearch.hpp"
 #include "tag_functions.hpp"
 #include <apriltag.h>
 
@@ -86,6 +87,8 @@ private:
 
     // parameter
     std::mutex mutex;
+    LocalSearch search;
+    bool local_search = false;
     double tag_edge_size;
     std::atomic<int> max_hamming;
     std::atomic<bool> profile;
@@ -170,6 +173,8 @@ AprilTagNode::AprilTagNode(const rclcpp::NodeOptions& options)
         }
     }
 
+    local_search = declare_parameter("detector.local_search", false, descr("Use previous tag regions", true));
+
     // detector parameters in "detector" namespace
     declare_parameter("detector.threads", td->nthreads, descr("number of threads"));
     declare_parameter("detector.decimate", td->quad_decimate, descr("decimate resolution for quad detection"));
@@ -253,10 +258,10 @@ void AprilTagNode::onCamera(const sensor_msgs::msg::Image::ConstSharedPtr& msg_i
     // convert to 8bit monochrome image
     const cv::Mat img_uint8 = cv_bridge::toCvShare(msg_img, "mono8")->image;
 
-    image_u8_t im{img_uint8.cols, img_uint8.rows, img_uint8.cols, img_uint8.data};
+    image_u8_t im{img_uint8.cols, img_uint8.rows, static_cast<int>(img_uint8.step), img_uint8.data};
 
     // detect tags
-    zarray_t* detections = apriltag_detector_detect(td, &im);
+    zarray_t* detections = local_search ? search.detect(td, im, rclcpp::Time(msg_img->header.stamp).nanoseconds(), max_hamming.load()) : apriltag_detector_detect(td, &im);
 
     if(profile)
         timeprofile_display(td->tp);
